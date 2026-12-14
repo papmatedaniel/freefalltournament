@@ -29,6 +29,18 @@
   #hint { flex-basis: 100%; font-size: 12.5px; color: #9fb0c6; line-height: 1.35; }
   #hint.hidden { display: none; }
   #hint b { color: #cfe0f7; font-weight: 600; }
+  /* Hidden HUD: only the canvas stays, plus a small "UI vissza" button. */
+  body.hud-hidden #fft-nav,
+  body.hud-hidden #hud,
+  body.hud-hidden #status { display: none !important; }
+  #uiback { position: fixed; right: 10px; bottom: 10px; z-index: 130;
+    padding: 4px 9px; font-size: 12px; border-radius: 6px;
+    background: rgba(18, 22, 30, 0.35); color: rgba(232, 236, 243, 0.5);
+    border: 1px solid rgba(56, 66, 82, 0.45); opacity: .35;
+    transition: opacity .15s ease, background .15s ease; }
+  #uiback:hover, #uiback:focus-visible {
+    opacity: 1; background: rgba(18, 22, 30, 0.9); color: #e8ecf3; }
+  #uiback[hidden] { display: none; }
 </style>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./nav.css">
@@ -47,9 +59,12 @@
   <input id="file" type="file" accept=".zip,.fftpack,application/zip" hidden>
   <button id="orbit" class="active">Orbit</button>
   <button id="fly">Spectator (Fly)</button>
+  <button id="full" title="Teljes képernyő (F)">Teljes képernyő</button>
+  <button id="hideui" title="Felület elrejtése (H)">Felület elrejtése</button>
   <div id="hint" class="hidden"></div>
 </div>
 <div id="status">Üres olvasó. Tölts be egy csomagot.</div>
+<button id="uiback" type="button" title="Felület vissza (H)" hidden>UI vissza</button>
 <div id="empty">
   <h1>Olvasó</h1>
   <p>Húzd ide a csomagot (<b>.zip</b>), vagy válassz fájlt. A csomagban tárolt modell, textúrák
@@ -157,6 +172,74 @@ function setSize() {
 }
 window.addEventListener('resize', setSize);
 setSize();
+
+// ------------------------------------------------------ fullscreen / HUD
+const fullBtn = document.getElementById('full');
+const hideBtn = document.getElementById('hideui');
+const uiBackBtn = document.getElementById('uiback');
+
+// The canvas fills the window, so a resize always gives it the whole screen.
+// A fullscreen change or a hidden toolbar resizes it at once, not only on the
+// next resize event.
+function resizeSoon() {
+  setSize();
+  requestAnimationFrame(setSize);
+  setTimeout(setSize, 150);
+}
+
+function syncFullBtn() {
+  const on = !!document.fullscreenElement;
+  fullBtn.textContent = on ? 'Kilépés teljes képernyőből' : 'Teljes képernyő';
+  fullBtn.classList.toggle('active', on);
+  fullBtn.title = on ? 'Kilépés a teljes képernyőből (Esc vagy F)' : 'Teljes képernyő (F)';
+  resizeSoon();
+}
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    const p = document.exitFullscreen();
+    if (p && p.catch) p.catch((e) => console.warn('Kilépés a teljes képernyőből nem sikerült', e));
+    return;
+  }
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!req) {
+    statusEl.textContent = 'Ez a böngésző nem támogatja a teljes képernyőt.';
+    return;
+  }
+  const p = req.call(el);
+  if (p && p.catch) p.catch((e) => console.warn('Teljes képernyő nem indult el', e));
+}
+
+document.addEventListener('fullscreenchange', syncFullBtn);
+document.addEventListener('webkitfullscreenchange', syncFullBtn);
+
+let hudHidden = false;
+function setHudHidden(next) {
+  hudHidden = next;
+  document.body.classList.toggle('hud-hidden', hudHidden);
+  hideBtn.classList.toggle('active', hudHidden);
+  hideBtn.title = hudHidden ? 'Felület vissza (H)' : 'Felület elrejtése (H)';
+  uiBackBtn.hidden = !hudHidden;
+  resizeSoon();
+}
+hideBtn.addEventListener('click', () => setHudHidden(!hudHidden));
+uiBackBtn.addEventListener('click', () => setHudHidden(false));
+
+// F and H work in every camera mode. They do nothing while a text field has
+// the focus, and Fly mode does not use them, so nothing collides.
+function isTypingTarget(e) {
+  const el = e.target;
+  if (!el || el === document.body || el === document.documentElement) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (isTypingTarget(e)) return;
+  if (e.code === 'KeyF') { e.preventDefault(); toggleFullscreen(); }
+  else if (e.code === 'KeyH') { e.preventDefault(); setHudHidden(!hudHidden); }
+});
 
 // ------------------------------------------------------------------- modes
 function rememberMaterials(root) {

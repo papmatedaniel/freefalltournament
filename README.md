@@ -109,6 +109,10 @@ Ezért mindig `http://127.0.0.1:8095/` címen nyisd meg az oldalt.
 4. A „ZIP letöltése” gomb az éppen betöltött csomagot adja le újra.
 5. A „Kapupajzs nélküli” és a „Szellőzők elrejtése” gomb csak akkor jelenik
    meg, ha a csomagban van ilyen elem.
+6. „Teljes képernyő” gomb vagy `F`: a böngésző és az operációs rendszer sávjai
+   eltűnnek. „Felület elrejtése” gomb vagy `H`: a fejléc, az eszközsáv és a
+   státuszsor eltűnik, a 3D kép kitölti a képernyőt. Vissza: `H`, vagy a sarokban
+   lévő apró „UI vissza” gomb.
 
 ## Letöltés
 
