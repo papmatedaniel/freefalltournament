@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Freefall Tournament – hordozható nézegető</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./nav.css">
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; padding: calc(var(--fft-nav-h) + 24px) 20px 40px;
+    background: #10131a; color: #e8ecf3;
+    font-family: system-ui, sans-serif; line-height: 1.55;
+  }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p { color: #b9c6d8; margin: 8px 0; }
+  a { color: #8ec4ff; }
+  .card {
+    margin-top: 18px; padding: 16px 18px; border: 1px solid #2c3442;
+    border-radius: 10px; background: #161b24;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 8px; }
+  code {
+    padding: 1px 5px; border-radius: 4px; background: #0d1117;
+    border: 1px solid #2c3442; font-size: 12.5px;
+  }
+  ul { margin: 8px 0 0; padding-left: 20px; }
+  .pack { display: flex; align-items: baseline; gap: 10px; }
+  .pack span { color: #9fb0c6; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Freefall Tournament – hordozható nézegető</h1>
+  <p>Ez a mappa önállóan működik. Csak a benne lévő fájlokra van szükség.</p>
+
+  <div class="card">
+    <h2>Olvasó</h2>
+    <p><a href="./reader.html">Olvasó megnyitása</a></p>
+    <p>Húzd rá a ZIP csomagot az olvasó ablakára, vagy válaszd ki a „Másik csomag” gombbal.
+      A csomag neve, textúrái és a mentett nézet (textúra/szellőző/kapupajzs) betöltés után látszik.</p>
+  </div>
+
+  <div class="card">
+    <h2>Csomagok</h2>
+    <p><a href="./packs/index.html"><b>Csomagkatalógus</b></a> – minden csomag egy helyen,
+      kategóriákba rendezve. A hivatkozás egyenesen az olvasóban nyitja meg a csomagot.</p>
+    <ul>
+      <li class="pack"><a href="./packs/maps/koth.zip" download>maps/koth.zip</a><span>KOTH pálya</span></li>
+      <li class="pack"><a href="./packs/maps/dumbbell.zip" download>maps/dumbbell.zip</a><span>DumbBell pálya</span></li>
+      <li class="pack"><a href="./packs/maps/moonbase.zip" download>maps/moonbase.zip</a><span>MoonBase pálya</span></li>
+      <li class="pack"><a href="./packs/maps/training_arena.zip" download>maps/training_arena.zip</a><span>Training Arena pálya</span></li>
+      <li class="pack"><a href="./packs/maps/tutorial_z.zip" download>maps/tutorial_z.zip</a><span>Tutorial Z pálya</span></li>
+      <li class="pack"><a href="./packs/koth.zip" download>koth.zip</a><span>Korábbi KOTH csomag, változatlanul működik</span></li>
+    </ul>
+    <p>További kategóriák: <code>heroes/</code>, <code>weapons/</code>, <code>classes/</code>,
+      <code>props/</code>, <code>ui/</code>. A katalógusban minden csomagnál van külön
+      „Letöltés” gomb, a jobb felső sarokban pedig az „Összes letöltése” gomb.</p>
+  </div>
+
+  <div class="card">
+    <h2>Indítás</h2>
+    <p>Ebben a mappában: <code>python3 -m http.server 8095 --bind 127.0.0.1</code>,
+      majd nyisd meg: <code>http://127.0.0.1:8095/</code></p>
+    <p>Vagy futtasd a mappában a <code>./serve.sh</code> szkriptet. A részletes
+      útmutató a <code>README.md</code> fájlban van.</p>
+  </div>
+</main>
+<script src="./nav.js"></script>
+</body>
+</html>

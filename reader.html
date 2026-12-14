@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<title>Freefall Tournament - csomag olvasó</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #10131a; color: #e8ecf3;
+    font-family: system-ui, sans-serif; }
+  #view { position: fixed; inset: 0; display: block; }
+  #hud { position: fixed; top: 12px; left: 12px; display: flex; gap: 8px; align-items: center;
+    background: rgba(18, 22, 30, 0.85); padding: 10px 12px; border-radius: 8px;
+    border: 1px solid #2c3442; font-size: 14px; flex-wrap: wrap; max-width: calc(100% - 40px); }
+  select, button { background: #1d2430; color: #e8ecf3; border: 1px solid #384252;
+    border-radius: 6px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
+  button.active { background: #2f6fed; border-color: #2f6fed; }
+  button:disabled { opacity: .45; cursor: default; }
+  #status { position: fixed; bottom: 12px; left: 12px; font-size: 13px; color: #9fb0c6;
+    background: rgba(18, 22, 30, 0.85); padding: 6px 10px; border-radius: 6px;
+    border: 1px solid #2c3442; max-width: calc(100% - 40px); }
+  #empty { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; background: #10131a; text-align: center;
+    padding: 30px; }
+  #empty.hidden { display: none; }
+  #empty h1 { font-size: 22px; margin: 0; }
+  #empty p { margin: 0; color: #9fb0c6; font-size: 14px; max-width: 46ch; line-height: 1.45; }
+  #empty.drop { background: #16202e; outline: 2px dashed #2f6fed; outline-offset: -14px; }
+  #empty button { padding: 10px 16px; font-size: 14px; }
+  #hint { flex-basis: 100%; font-size: 12.5px; color: #9fb0c6; line-height: 1.35; }
+  #hint.hidden { display: none; }
+  #hint b { color: #cfe0f7; font-weight: 600; }
+</style>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./nav.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud">
+  <button id="tex" class="active">Textúra</button>
+  <button id="solid">Textúra nélkül</button>
+  <button id="wire">Wire</button>
+  <button id="nogates" hidden>Kapupajzs nélküli</button>
+  <button id="novents" hidden>Szellőzők elrejtése</button>
+  <button id="reset">Kamera reset</button>
+  <button id="dlzip" disabled title="Az aktuális csomag ZIP letöltése">ZIP letöltése</button>
+  <button id="open">Másik csomag</button>
+  <input id="file" type="file" accept=".zip,.fftpack,application/zip" hidden>
+  <button id="orbit" class="active">Orbit</button>
+  <button id="fly">Spectator (Fly)</button>
+  <div id="hint" class="hidden"></div>
+</div>
+<div id="status">Üres olvasó. Tölts be egy csomagot.</div>
+<div id="empty">
+  <h1>Olvasó</h1>
+  <p>Húzd ide a csomagot (<b>.zip</b>), vagy válassz fájlt. A csomagban tárolt modell, textúrák
+    és nézetmódok betöltés után azonnal megjelennek.</p>
+  <button id="pick">Csomag kiválasztása</button>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/addons/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
+import { readZip, downloadBlob } from './zip.js';
+
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x10131a);
+
+const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 10000);
+camera.position.set(3, 2.4, 4);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI * 0.98;
+
+scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x30343c, 2.0));
+const sun = new THREE.DirectionalLight(0xffffff, 2.3);
+sun.position.set(4, 6, 5);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xbcd0ff, 0.85);
+fill.position.set(-5, 2, -4);
+scene.add(fill);
+scene.add(new THREE.AmbientLight(0xffffff, 0.38));
+
+const grid = new THREE.GridHelper(6, 12, 0x2c3442, 0x222a35);
+grid.visible = false;
+scene.add(grid);
+
+const statusEl = document.getElementById('status');
+const emptyEl = document.getElementById('empty');
+const fileInput = document.getElementById('file');
+const noGatesBtn = document.getElementById('nogates');
+const noVentsBtn = document.getElementById('novents');
+const hintEl = document.getElementById('hint');
+const modeBtns = {
+  texture: document.getElementById('tex'),
+  solid: document.getElementById('solid'),
+  wire: document.getElementById('wire'),
+};
+const camBtns = {
+  orbit: document.getElementById('orbit'),
+  fly: document.getElementById('fly'),
+};
+
+const gltfLoader = new GLTFLoader();
+const objLoader = new OBJLoader();
+const mtlLoader = new MTLLoader();
+const texLoader = new THREE.TextureLoader();
+const dec = new TextDecoder();
+
+let model = null;
+let materials = [];
+let skinUrl = null;
+let skinTexture = null;
+let mode = 'texture';
+let fitInfo = { center: new THREE.Vector3(), radius: 1 };
+let gateMeshes = [];
+let gateMaterials = new Set();
+let gatesHidden = false;
+let ventMeshes = [];
+let ventsHidden = false;
+// Gate shields are the X_SpawnGate objects; MoonBase also names the spawn
+// protection shell "… Spawn Protection". glTF loaders turn the space into an
+// underscore, so both spellings must match.
+const GATE_RE = /X_SpawnGate|Spawn[ _]?Protection|SpawnGateArt/i;
+// KOTH vent caps. They stay in the model; the toggle only hides them.
+const VENT_RE = /Wall_Fan_LowEnd|Wall_Fan_Lowend_Prefab|Turbine_Nozzle_LOD2|Turbine_Nozzle_Collision/i;
+let objectUrls = [];
+let manifest = null;
+// The loaded package bytes, so the same file can be downloaded again.
+let packBlob = null;
+let packName = 'csomag.zip';
+const dlBtn = document.getElementById('dlzip');
+let camMode = 'orbit';   // 'orbit' | 'fly'
+
+function setSize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', setSize);
+setSize();
+
+// ------------------------------------------------------------------- modes
+function rememberMaterials(root) {
+  materials = [];
+  const seen = new Set();
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of list) {
+      if (!mat || seen.has(mat)) continue;
+      seen.add(mat);
+      materials.push({
+        mat,
+        texture: mat.map || null,
+        color: mat.color ? mat.color.clone() : null,
+        emissive: mat.emissive ? mat.emissive.clone() : null,
+        emissiveMap: mat.emissiveMap || null,
+        wireframe: !!mat.wireframe,
+        side: mat.side,
+        transparent: !!mat.transparent,
+        opacity: mat.opacity,
+        alphaTest: mat.alphaTest,
+        blending: mat.blending,
+        depthWrite: mat.depthWrite,
+      });
+    }
+  });
+}
+
+const SOLID_COLOR = 0xc9d3e0;
+const WIRE_COLOR = 0x9fb0c6;
+
+function applyMode(next) {
+  mode = next;
+  for (const [key, btn] of Object.entries(modeBtns)) btn.classList.toggle('active', key === mode);
+  for (const item of materials) {
+    const m = item.mat;
+    m.map = item.texture;
+    if (item.color && m.color) m.color.copy(item.color);
+    if (item.emissive && m.emissive) m.emissive.copy(item.emissive);
+    if ('emissiveMap' in m) m.emissiveMap = item.emissiveMap;
+    if ('wireframe' in m) m.wireframe = item.wireframe;
+    if ('transparent' in m) m.transparent = item.transparent;
+    if ('opacity' in m) m.opacity = item.opacity;
+    if ('alphaTest' in m) m.alphaTest = item.alphaTest;
+    if ('blending' in m) m.blending = item.blending;
+    if ('depthWrite' in m) m.depthWrite = item.depthWrite;
+    m.side = item.side;
+
+    if (mode !== 'texture') {
+      m.map = null;
+      if ('emissiveMap' in m) m.emissiveMap = null;
+      if (m.emissive) m.emissive.set(0x000000);
+      if (m.color) m.color.set(mode === 'wire' ? WIRE_COLOR : SOLID_COLOR);
+      if (mode === 'wire') {
+        if ('wireframe' in m) m.wireframe = true;
+      } else {
+        if ('wireframe' in m) m.wireframe = false;
+        if ('transparent' in m) m.transparent = false;
+        if ('opacity' in m) m.opacity = 1;
+        if ('alphaTest' in m) m.alphaTest = 0;
+      }
+      m.side = THREE.DoubleSide;
+    }
+    if (gateMaterials.has(m)) {
+      // The gate shield uses an additive laser texture: its PNG has no alpha,
+      // so plain alpha blending would paint a black wall over the doorway.
+      m.transparent = mode === 'texture';
+      m.depthWrite = mode !== 'texture';
+      m.blending = mode === 'texture' ? THREE.AdditiveBlending : THREE.NormalBlending;
+    }
+    m.needsUpdate = true;
+  }
+  // A saved skin replaces every material map, like in the asset viewer.
+  if (skinTexture && mode === 'texture') {
+    for (const item of materials) {
+      const m = item.mat;
+      m.map = skinTexture;
+      if (m.color) m.color.set(0xffffff);
+      if (m.emissive) m.emissive.set(0x000000);
+      m.needsUpdate = true;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ camera
+function computeFit(root, percentile) {
+  if (!percentile) {
+    const box = new THREE.Box3().setFromObject(root);
+    if (box.isEmpty()) return { center: new THREE.Vector3(), radius: 1 };
+    return {
+      center: box.getCenter(new THREE.Vector3()),
+      radius: box.getSize(new THREE.Vector3()).length() * 0.5 || 1,
+    };
+  }
+  const xs = [], ys = [], zs = [];
+  const v = new THREE.Vector3();
+  root.updateWorldMatrix(true, true);
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    const pos = o.geometry.attributes.position;
+    if (!pos) return;
+    const step = Math.max(1, Math.floor(pos.count / 4000));
+    for (let i = 0; i < pos.count; i += step) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+      if (!Number.isFinite(v.x)) continue;
+      xs.push(v.x); ys.push(v.y); zs.push(v.z);
+    }
+  });
+  if (!xs.length) return computeFit(root, false);
+  const pick = (arr, f) => {
+    arr.sort((a, b) => a - b);
+    return arr[Math.min(arr.length - 1, Math.max(0, Math.floor(f * (arr.length - 1))))];
+  };
+  const lo = new THREE.Vector3(pick(xs, 0.02), pick(ys, 0.02), pick(zs, 0.02));
+  const hi = new THREE.Vector3(pick(xs, 0.98), pick(ys, 0.98), pick(zs, 0.98));
+  const center = lo.clone().add(hi).multiplyScalar(0.5);
+  const radius = hi.clone().sub(lo).length() * 0.5;
+  const full = new THREE.Box3().setFromObject(root);
+  const fullRadius = full.isEmpty() ? radius : full.getSize(new THREE.Vector3()).length() * 0.5;
+  return { center, radius, fullRadius };
+}
+
+// Start point above and in front of the model, used by both camera modes.
+function homePosition() {
+  const { center, radius, fullRadius } = fitInfo;
+  let dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov * 0.5)) * 0.9;
+  if (fullRadius && fullRadius <= 5 * radius) dist = Math.max(dist, fullRadius * 1.15);
+  return {
+    center,
+    dist,
+    pos: new THREE.Vector3(center.x + dist * 0.6, center.y + dist * 0.55, center.z + dist * 0.6),
+  };
+}
+
+function resetCamera() {
+  const home = homePosition();
+  if (camMode === 'fly') {
+    flyReset(home);
+    return;
+  }
+  camera.position.copy(home.pos);
+  camera.near = Math.max(home.dist / 5000, 0.001);
+  camera.far = Math.max(home.dist * 20, 100);
+  camera.updateProjectionMatrix();
+  controls.target.copy(home.center);
+  controls.update();
+}
+
+// ------------------------------------------------------------- spectator fly
+const keys = new Set();
+let yaw = 0, pitch = 0;
+let speedMul = 1;
+let baseSpeed = 1;
+const PITCH_LIMIT = Math.PI / 2 - 0.05;
+
+function setHint() {
+  if (camMode !== 'fly') { hintEl.classList.add('hidden'); return; }
+  hintEl.classList.remove('hidden');
+  const locked = document.pointerLockElement === canvas;
+  hintEl.innerHTML =
+    (locked ? 'Egér: körbenézés' : '<b>Kattints a képre</b> az egérzároláshoz (ESC kilép), vagy húzd az egeret') +
+    ` · <b>W A S D</b> mozgás · <b>E / Space</b> fel · <b>Q / C</b> le` +
+    ` · <b>Shift</b> gyorsítás · görgő: sebesség <b>${speedMul.toFixed(2)}×</b>`;
+}
+
+function lookAtPoint(target) {
+  const dir = target.clone().sub(camera.position).normalize();
+  pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
+  yaw = Math.atan2(-dir.x, -dir.z);
+  applyLook();
+}
+
+function applyLook() {
+  camera.rotation.set(pitch, yaw, 0, 'YXZ');
+}
+
+function flyReset(home) {
+  camera.position.copy(home.pos);
+  camera.near = 0.01;
+  camera.far = Math.max(home.dist * 40, 5000);
+  camera.updateProjectionMatrix();
+  baseSpeed = Math.max(fitInfo.radius * 0.6, 0.4);
+  lookAtPoint(home.center);
+}
+
+function updateFly(dt) {
+  const { center, radius } = fitInfo;
+  const dir = new THREE.Vector3(
+    (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
+    (keys.has('KeyE') || keys.has('Space') ? 1 : 0) - (keys.has('KeyQ') || keys.has('KeyC') ? 1 : 0),
+    (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0),
+  );
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+  const move = new THREE.Vector3();
+  move.addScaledVector(forward, -dir.z);
+  move.addScaledVector(right, dir.x);
+  move.y += dir.y;
+  if (move.lengthSq() > 0) {
+    const boost = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : 1;
+    move.normalize().multiplyScalar(baseSpeed * speedMul * boost * dt);
+    camera.position.add(move);
+    const limit = Math.max(radius * 8, 50);
+    camera.position.x = THREE.MathUtils.clamp(camera.position.x, center.x - limit, center.x + limit);
+    camera.position.y = THREE.MathUtils.clamp(camera.position.y, center.y - limit, center.y + limit);
+    camera.position.z = THREE.MathUtils.clamp(camera.position.z, center.z - limit, center.z + limit);
+  }
+}
+
+function setCamMode(next) {
+  camMode = next;
+  for (const [key, btn] of Object.entries(camBtns)) btn.classList.toggle('active', key === camMode);
+  const fly = camMode === 'fly';
+  controls.enabled = !fly;
+  keys.clear();
+  if (fly) {
+    flyReset(homePosition());
+  } else {
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    resetCamera();
+  }
+  setHint();
+}
+
+canvas.addEventListener('click', () => {
+  if (camMode === 'fly' && model && document.pointerLockElement !== canvas) canvas.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', setHint);
+document.addEventListener('mousemove', (e) => {
+  if (camMode !== 'fly' || document.pointerLockElement !== canvas) return;
+  yaw -= e.movementX * 0.0025;
+  pitch -= e.movementY * 0.0025;
+  pitch = THREE.MathUtils.clamp(pitch, -PITCH_LIMIT, PITCH_LIMIT);
+  applyLook();
+});
+// Without pointer lock the look works with a mouse drag, so it also works in
+// browsers that block pointer lock.
+let dragLook = false, dragX = 0, dragY = 0;
+canvas.addEventListener('pointerdown', (e) => {
+  if (camMode !== 'fly' || document.pointerLockElement === canvas) return;
+  dragLook = true; dragX = e.clientX; dragY = e.clientY;
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+});
+window.addEventListener('pointerup', () => { dragLook = false; });
+window.addEventListener('pointermove', (e) => {
+  if (!dragLook || camMode !== 'fly' || document.pointerLockElement === canvas) return;
+  yaw -= (e.clientX - dragX) * 0.005;
+  pitch -= (e.clientY - dragY) * 0.005;
+  pitch = THREE.MathUtils.clamp(pitch, -PITCH_LIMIT, PITCH_LIMIT);
+  dragX = e.clientX; dragY = e.clientY;
+  applyLook();
+});
+window.addEventListener('keydown', (e) => {
+  if (camMode !== 'fly') return;
+  if (e.code === 'Space' || e.code.startsWith('Key')) e.preventDefault();
+  keys.add(e.code);
+});
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+// The wheel changes the fly speed (orbit keeps its zoom).
+window.addEventListener('wheel', (e) => {
+  if (camMode !== 'fly') return;
+  e.preventDefault();
+  speedMul = THREE.MathUtils.clamp(speedMul * (e.deltaY > 0 ? 0.85 : 1.18), 0.15, 12);
+  setHint();
+}, { passive: false });
+
+// ------------------------------------------------------------------- gates
+function applyGates() {
+  for (const m of gateMeshes) m.visible = !gatesHidden;
+  noGatesBtn.classList.toggle('active', gatesHidden);
+}
+noGatesBtn.addEventListener('click', () => {
+  gatesHidden = !gatesHidden;
+  applyGates();
+});
+
+// ------------------------------------------------------------- vent toggles
+function applyVents() {
+  for (const m of ventMeshes) m.visible = !ventsHidden;
+  noVentsBtn.classList.toggle('active', ventsHidden && ventMeshes.length > 0);
+}
+noVentsBtn.addEventListener('click', () => {
+  ventsHidden = !ventsHidden;
+  applyVents();
+});
+
+// ------------------------------------------------------------------ loading
+function disposeModel() {
+  if (model) {
+    scene.remove(model);
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      if (o.geometry) o.geometry.dispose();
+      const list = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of list) { if (m.map) m.map.dispose(); m.dispose(); }
+    });
+    model = null;
+  }
+  materials = [];
+  gateMeshes = [];
+  ventMeshes = [];
+  gateMaterials = new Set();
+  skinUrl = null;
+  if (skinTexture) { skinTexture.dispose(); skinTexture = null; }
+  for (const url of objectUrls) URL.revokeObjectURL(url);
+  objectUrls = [];
+  grid.visible = false;
+  noGatesBtn.hidden = true;
+  noVentsBtn.hidden = true;
+}
+
+function finish(root, { normalize, isMap }) {
+  let holder = root;
+  if (normalize) {
+    root.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+    const scale = 2 / maxDim;
+    root.position.sub(center);
+    holder = new THREE.Group();
+    holder.add(root);
+    root.scale.setScalar(scale);
+    root.position.multiplyScalar(scale);
+  }
+  holder.updateWorldMatrix(true, true);
+  holder.traverse((o) => {
+    if (!o.isMesh) return;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of list) { if (m) m.side = THREE.DoubleSide; }
+    const isGateMat = list.some((m) => m && /FX_SpawnGate/i.test(m.name || ''));
+    // A shield is a flat quad. Meshes that use the gate material but are not
+    // flat (props, collision helpers) must stay visible.
+    const pos = o.geometry && o.geometry.attributes.position;
+    const flatQuad = !!pos && pos.count <= 8;
+    if (GATE_RE.test(o.name) || (isGateMat && flatQuad)) {
+      gateMeshes.push(o);
+      for (const m of list) if (m && /FX_SpawnGate/i.test(m.name || '')) gateMaterials.add(m);
+      // DumbBell exports its particle shield as a flat quad with the shared
+      // FX_FFDot material. A private additive copy shows the shield glow
+      // instead of painting a black wall, and keeps the other dots intact.
+      if (/SpawnGateArt/i.test(o.name) && list.length) {
+        const src = list[0];
+        const shield = src.clone();
+        shield.name = (src.name || 'gate') + '_shield';
+        shield.map = null;
+        shield.color = new THREE.Color(/gold/i.test(o.name) ? 0xffcf80 : 0x8ec4ff);
+        shield.transparent = true;
+        shield.opacity = 0.55;
+        shield.blending = THREE.AdditiveBlending;
+        shield.depthWrite = false;
+        shield.side = THREE.DoubleSide;
+        o.material = shield;
+        gateMaterials.add(shield);
+      }
+    }
+    // Vent caps are part of the model, so they stay visible unless the saved
+    // view state or the toggle hides them.
+    if (VENT_RE.test(o.name)) ventMeshes.push(o);
+  });
+
+  model = holder;
+  scene.add(model);
+  rememberMaterials(model);
+
+  const isMapPkg = isMap !== false && !normalize;
+  fitInfo = computeFit(model, isMapPkg);
+  if (normalize) {
+    const box = new THREE.Box3().setFromObject(model);
+    if (!box.isEmpty()) {
+      grid.position.y = box.min.y - 0.02;
+      grid.visible = true;
+    }
+  }
+  if (skinTexture) { skinTexture.dispose(); skinTexture = null; }
+  if (skinUrl) {
+    skinTexture = texLoader.load(skinUrl);
+    skinTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+  applyMode(manifest.views && manifest.views.mode ? manifest.views.mode : 'texture');
+  gatesHidden = !!(manifest.views && manifest.views.gates === false);
+  if (gateMeshes.length) {
+    noGatesBtn.hidden = false;
+    applyGates();
+  }
+  // The package manifest stores the vent state, so a packed map opens the same
+  // way it was exported. Without a saved state the caps stay visible.
+  ventsHidden = !!(manifest.views && manifest.views.vents === false);
+  if (ventMeshes.length) {
+    noVentsBtn.hidden = false;
+    noVentsBtn.title = `Szellőzők elrejtése (${ventMeshes.length} mesh)`;
+    applyVents();
+  }
+  resetCamera();
+
+  updateStats();
+  // OBJ/MTL maps arrive asynchronously, so count again once they are decoded.
+  setTimeout(updateStats, 1200);
+}
+
+function updateStats() {
+  if (!model || !manifest) return;
+  let meshes = 0, textured = 0;
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    meshes++;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (m && m.map && m.map.image) textured++;
+  });
+  const full = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+  statusEl.textContent =
+    `${manifest.name || 'Csomag'} (${manifest.kind || '?'}) — ${meshes} mesh, ${textured} textúrázott, ` +
+    `méret ${full.x.toFixed(2)} × ${full.y.toFixed(2)} × ${full.z.toFixed(2)} · ` +
+    `${manifest.textures ? manifest.textures.length : 0} textúra a csomagban · ` +
+    `fájl: ${packName}`;
+}
+
+async function loadPackage(file) {
+  emptyEl.classList.add('hidden');
+  statusEl.textContent = 'Csomag olvasása…';
+  dlBtn.disabled = true;
+  let files;
+  try {
+    files = await readZip(await file.arrayBuffer());
+  } catch (e) {
+    statusEl.textContent = 'Hiba: ' + (e && e.message ? e.message : e);
+    emptyEl.classList.remove('hidden');
+    return;
+  }
+  // Keep the source file: the download button serves exactly this package.
+  packBlob = file;
+  packName = file.name || 'csomag.zip';
+  if (!/\.zip$/i.test(packName)) packName += '.zip';
+  dlBtn.disabled = false;
+  dlBtn.title = 'Letöltés: ' + packName;
+  const map = new Map(files.map((f) => [f.path, f.data]));
+  const raw = map.get('manifest.json');
+  if (!raw) {
+    statusEl.textContent = 'Hiba: a csomagban nincs manifest.json.';
+    return;
+  }
+  manifest = JSON.parse(dec.decode(raw));
+  disposeModel();
+
+  // Every texture becomes an object URL, keyed by its path in the pack.
+  const texUrl = new Map();
+  for (const t of (manifest.textures || [])) {
+    const data = map.get(t.path);
+    if (!data) continue;
+    const url = URL.createObjectURL(new Blob([data], { type: t.type || 'image/png' }));
+    objectUrls.push(url);
+    texUrl.set(t.path, url);
+  }
+
+  skinUrl = manifest.skin && texUrl.get(manifest.skin.path) ? texUrl.get(manifest.skin.path) : null;
+
+  const modelPath = manifest.model || 'model.glb';
+  const modelData = map.get(modelPath);
+  if (!modelData) {
+    statusEl.textContent = `Hiba: a csomagban nincs ${modelPath}.`;
+    return;
+  }
+
+  if (/\.glb$|\.gltf$/i.test(modelPath)) {
+    const url = URL.createObjectURL(new Blob([modelData], { type: 'model/gltf-binary' }));
+    objectUrls.push(url);
+    gltfLoader.load(url, (gltf) => finish(gltf.scene, { normalize: false, isMap: true }),
+      undefined, (err) => {
+        statusEl.textContent = 'Hiba: a GLB nem tölthető be. ' + (err && err.message ? err.message : err);
+        console.error(err);
+      });
+    return;
+  }
+
+  // OBJ + MTL: point every map_Kd at the texture URLs from the pack.
+  const mtlData = map.get(manifest.material || 'model.mtl');
+  let materialsRoot = null;
+  if (mtlData) {
+    const text = dec.decode(mtlData).replace(/^(\s*(?:map_\w+|bump|disp|decal)\s+)(.+)$/gm, (line, pre, p) => {
+      const name = p.trim().split(/[\\/]/).pop();
+      const url = texUrl.get('textures/' + name) || texUrl.get(name);
+      return url ? pre + url : line;
+    });
+    try { materialsRoot = mtlLoader.parse(text, ''); } catch (e) { console.warn('MTL parse failed', e); }
+  }
+  objLoader.setMaterials(materialsRoot);
+  const objUrl = URL.createObjectURL(new Blob([modelData], { type: 'text/plain' }));
+  objectUrls.push(objUrl);
+  objLoader.load(objUrl, (obj) => finish(obj, { normalize: true, isMap: false }), undefined, (err) => {
+    statusEl.textContent = 'Hiba: az OBJ nem tölthető be. ' + (err && err.message ? err.message : err);
+    console.error(err);
+  });
+}
+
+// --------------------------------------------------------------------- ui
+for (const [key, btn] of Object.entries(modeBtns)) btn.addEventListener('click', () => applyMode(key));
+document.getElementById('reset').addEventListener('click', resetCamera);
+dlBtn.addEventListener('click', () => {
+  if (!packBlob) return;
+  downloadBlob(packBlob, packName);
+});
+for (const [key, btn] of Object.entries(camBtns)) btn.addEventListener('click', () => setCamMode(key));
+document.getElementById('pick').addEventListener('click', () => fileInput.click());
+document.getElementById('open').addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => {
+  const f = fileInput.files && fileInput.files[0];
+  if (f) loadPackage(f);
+  fileInput.value = '';
+});
+
+window.addEventListener('dragover', (e) => { e.preventDefault(); emptyEl.classList.add('drop'); });
+window.addEventListener('dragleave', () => emptyEl.classList.remove('drop'));
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  emptyEl.classList.remove('drop');
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) loadPackage(f);
+});
+
+// A link like reader.html?pack=maps/koth.zip opens that pack directly.
+const packParam = new URLSearchParams(location.search).get('pack');
+if (packParam) {
+  const url = packParam.startsWith('packs/') || packParam.startsWith('./')
+    ? new URL(packParam, location.href)
+    : new URL('./packs/' + packParam, location.href);
+  statusEl.textContent = 'Csomag letöltése: ' + packParam + '…';
+  fetch(url, { cache: 'no-store' })
+    .then((res) => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.blob();
+    })
+    .then((blob) => loadPackage(new File([blob], packParam.split('/').pop(), { type: 'application/zip' })))
+    .catch((err) => {
+      statusEl.textContent = 'Hiba: a csomag nem tölthető be (' + (err && err.message ? err.message : err) + ').';
+      emptyEl.classList.remove('hidden');
+    });
+}
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (camMode === 'fly') updateFly(dt);
+  else controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+<script src="./nav.js"></script>
+</body>
+</html>
