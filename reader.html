@@ -177,6 +177,23 @@ setSize();
 const fullBtn = document.getElementById('full');
 const hideBtn = document.getElementById('hideui');
 const uiBackBtn = document.getElementById('uiback');
+const FULL_LABEL = 'Teljes képernyő';
+const FULL_EXIT_LABEL = 'Kilépés teljes képernyőből';
+
+// The browser may use the standard name or the old webkit name.
+function fsElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+function fsRequest(el) {
+  return el.requestFullscreen || el.webkitRequestFullscreen || null;
+}
+function fsExit() {
+  return document.exitFullscreen || document.webkitExitFullscreen || null;
+}
+function fsSupported() {
+  if (document.fullscreenEnabled === false) return false;
+  return !!fsRequest(document.documentElement);
+}
 
 // The canvas fills the window, so a resize always gives it the whole screen.
 // A fullscreen change or a hidden toolbar resizes it at once, not only on the
@@ -188,31 +205,81 @@ function resizeSoon() {
 }
 
 function syncFullBtn() {
-  const on = !!document.fullscreenElement;
-  fullBtn.textContent = on ? 'Kilépés teljes képernyőből' : 'Teljes képernyő';
+  const on = !!fsElement();
+  fullBtn.textContent = on ? FULL_EXIT_LABEL : FULL_LABEL;
   fullBtn.classList.toggle('active', on);
   fullBtn.title = on ? 'Kilépés a teljes képernyőből (Esc vagy F)' : 'Teljes képernyő (F)';
+  if (on) { stopFsError(); statusEl.style.color = ''; }
   resizeSoon();
 }
 
+// Say why full screen did not start, and keep the message on screen for a
+// moment: the loader writes its own status text and would overwrite it.
+let fsErrorTimer = null;
+function stopFsError() {
+  if (fsErrorTimer) { clearInterval(fsErrorTimer); fsErrorTimer = null; }
+}
+function fsError(label, err) {
+  const name = err && err.name ? err.name : '';
+  let why = 'a böngésző elutasította';
+  if (name === 'NotAllowedError') why = 'a böngésző nem engedte (kattints az oldalra, majd próbáld újra)';
+  else if (name === 'NotSupportedError') why = 'ez a böngésző nem támogatja';
+  else if (name === 'TypeError') why = 'a böngésző nem indítja el ebből az eseményből';
+  else if (err && err.message) why = err.message;
+  console.warn(label + ': ' + why, err);
+  const text = label + ': ' + why;
+  const paint = () => { statusEl.textContent = text; statusEl.style.color = '#ffb4a8'; };
+  paint();
+  stopFsError();
+  let left = 40; // 40 x 200 ms = 8 s
+  fsErrorTimer = setInterval(() => {
+    paint();
+    if (--left <= 0) stopFsError();
+  }, 200);
+  syncFullBtn();
+}
+
+// Called straight from the click and the keydown handler, so the user gesture
+// is still open. No setTimeout and no requestAnimationFrame before the call.
 function toggleFullscreen() {
-  if (document.fullscreenElement) {
-    const p = document.exitFullscreen();
-    if (p && p.catch) p.catch((e) => console.warn('Kilépés a teljes képernyőből nem sikerült', e));
+  stopFsError();
+  if (fsElement()) {
+    const exit = fsExit();
+    if (!exit) { fsError('Kilépés a teljes képernyőből nem sikerült', { name: 'NotSupportedError' }); return; }
+    try {
+      const p = exit.call(document);
+      if (p && p.then) p.then(syncFullBtn, (e) => fsError('Kilépés a teljes képernyőből nem sikerült', e));
+    } catch (e) {
+      fsError('Kilépés a teljes képernyőből nem sikerült', e);
+    }
     return;
   }
   const el = document.documentElement;
-  const req = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (!req) {
-    statusEl.textContent = 'Ez a böngésző nem támogatja a teljes képernyőt.';
+  const req = fsRequest(el);
+  if (!req || !fsSupported()) {
+    fsError('Teljes képernyő nem indult el', { name: 'NotSupportedError' });
     return;
   }
-  const p = req.call(el);
-  if (p && p.catch) p.catch((e) => console.warn('Teljes képernyő nem indult el', e));
+  statusEl.style.color = '';
+  try {
+    const p = req.call(el);
+    if (p && p.then) p.then(syncFullBtn, (e) => fsError('Teljes képernyő nem indult el', e));
+  } catch (e) {
+    fsError('Teljes képernyő nem indult el', e);
+  }
 }
 
+// The button click is the user gesture itself, so this listener must call the
+// API directly.
+fullBtn.addEventListener('click', toggleFullscreen);
+
+// Chrome, Firefox and Safari all send fullscreenchange; Safari also sends the
+// webkit one. Both keep the button and the renderer size in step.
 document.addEventListener('fullscreenchange', syncFullBtn);
 document.addEventListener('webkitfullscreenchange', syncFullBtn);
+document.addEventListener('fullscreenerror', () => fsError('Teljes képernyő nem indult el', { name: 'NotAllowedError' }));
+// Some browsers send the new size only after the change event.
+window.addEventListener('resize', resizeSoon);
 
 let hudHidden = false;
 function setHudHidden(next) {
@@ -237,7 +304,8 @@ function isTypingTarget(e) {
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (isTypingTarget(e)) return;
-  if (e.code === 'KeyF') { e.preventDefault(); toggleFullscreen(); }
+  const isF = e.code === 'KeyF' || e.key === 'f' || e.key === 'F';
+  if (isF) { e.preventDefault(); toggleFullscreen(); }
   else if (e.code === 'KeyH') { e.preventDefault(); setHudHidden(!hudHidden); }
 });
 
